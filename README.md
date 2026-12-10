@@ -1,6 +1,6 @@
 # AI Camera — Đấu Toán Bài Tây 2 Đội (1–9)
 
-Phần mềm web sử dụng **AI/Computer Vision (OpenCV.js)** qua webcam cho phép **2 đội (Đội Đỏ ♥♦ vs Đội Đen ♠♣)** thi đấu giải toán cộng/trừ trên cùng một màn hình bằng cách giơ các lá bài Tây thật.
+Phần mềm web xử lý ảnh theo thời gian thực qua webcam (thuần JavaScript, khởi động tức thì không cần tải thư viện nặng) cho phép **2 đội (Đội Đỏ ♥♦ vs Đội Đen ♠♣)** thi đấu giải toán cộng/trừ trên cùng một màn hình bằng cách giơ các lá bài Tây thật.
 
 ## Luật chơi & Tính năng chính
 1. **Phân đội bằng màu lá bài:**

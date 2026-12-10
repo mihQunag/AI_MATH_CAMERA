@@ -1,90 +1,51 @@
 const WARP_W = 140;
 const WARP_H = 200;
-const PROC_WIDTH = 640;
-
-/**
- * Chờ OpenCV.js WASM khởi tạo hoàn tất (hỗ trợ cả dạng Promise lẫn onRuntimeInitialized).
- */
-export async function waitForOpenCv(timeoutMs = 25000) {
-  const start = performance.now();
-
-  while (typeof window.cv === "undefined") {
-    if (performance.now() - start > timeoutMs) {
-      throw new Error("Quá thời gian nạp thư viện OpenCV.js từ CDN.");
-    }
-    await new Promise((r) => setTimeout(r, 80));
-  }
-
-  let cvObj = window.cv;
-  if (cvObj instanceof Promise) {
-    cvObj = await cvObj;
-    window.cv = cvObj;
-  }
-
-  if (cvObj && typeof cvObj.Mat === "function") {
-    return cvObj;
-  }
-
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error("Không thể khởi tạo OpenCV.js WASM."));
-    }, timeoutMs);
-
-    if (cvObj && "onRuntimeInitialized" in cvObj) {
-      const prev = cvObj.onRuntimeInitialized;
-      cvObj.onRuntimeInitialized = () => {
-        clearTimeout(timer);
-        if (typeof prev === "function") prev();
-        resolve();
-      };
-    } else {
-      const poll = setInterval(() => {
-        if (window.cv && typeof window.cv.Mat === "function") {
-          clearInterval(poll);
-          clearTimeout(timer);
-          resolve();
-        }
-      }, 60);
-    }
-  });
-
-  return window.cv;
-}
+const PROC_WIDTH = 480;
 
 function dist(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
 /**
- * Sắp xếp 4 đỉnh thành [TL, TR, BR, BL] và xoay sao cho cạnh ngắn luôn là chiều rộng lá bài.
+ * Sắp xếp 4 đỉnh thành [TL, TR, BR, BL] và xoay sao cho cạnh ngắn là chiều rộng lá bài.
  */
 function orderCardCorners(pts) {
-  const sortedBySum = [...pts].sort((a, b) => a.x + a.y - (b.x + b.y));
-  const tl = sortedBySum[0];
-  const br = sortedBySum[3];
-
-  const remaining = [sortedBySum[1], sortedBySum[2]].sort(
-    (a, b) => a.y - a.x - (b.y - b.x)
+  const cx = (pts[0].x + pts[1].x + pts[2].x + pts[3].x) / 4;
+  const cy = (pts[0].y + pts[1].y + pts[2].y + pts[3].y) / 4;
+  const sorted = [...pts].sort(
+    (a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx)
   );
-  const tr = remaining[0];
-  const bl = remaining[1];
 
+  // Tìm đỉnh trên-trái (x + y nhỏ nhất) làm điểm bắt đầu theo chiều kim đồng hồ.
+  let tlIdx = 0;
+  let bestSum = Infinity;
+  for (let i = 0; i < 4; i += 1) {
+    const s = sorted[i].x + sorted[i].y;
+    if (s < bestSum) {
+      bestSum = s;
+      tlIdx = i;
+    }
+  }
+  const ordered = [
+    sorted[tlIdx],
+    sorted[(tlIdx + 1) % 4],
+    sorted[(tlIdx + 2) % 4],
+    sorted[(tlIdx + 3) % 4],
+  ];
+
+  const [tl, tr, br, bl] = ordered;
   const topW = dist(tl, tr);
   const bottomW = dist(bl, br);
   const leftH = dist(tl, bl);
   const rightH = dist(tr, br);
-
   const avgW = (topW + bottomW) / 2;
   const avgH = (leftH + rightH) / 2;
 
-  // Nếu lá bài đang nằm ngang (rộng > cao), xoay 90 độ để warp đúng tỉ lệ dọc 140x200.
   if (avgW > avgH) {
     return {
       corners: [tr, br, bl, tl],
       shortSide: avgH,
       longSide: avgW,
-      parallelRatioW: Math.min(leftH, rightH) / Math.max(leftH, rightH, 1),
-      parallelRatioH: Math.min(topW, bottomW) / Math.max(topW, bottomW, 1),
     };
   }
 
@@ -92,9 +53,188 @@ function orderCardCorners(pts) {
     corners: [tl, tr, br, bl],
     shortSide: avgW,
     longSide: avgH,
-    parallelRatioW: Math.min(topW, bottomW) / Math.max(topW, bottomW, 1),
-    parallelRatioH: Math.min(leftH, rightH) / Math.max(leftH, rightH, 1),
   };
+}
+
+/**
+ * Convex Hull (Monotone Chain) trên tập điểm (x, y).
+ */
+function convexHull(points) {
+  if (points.length <= 3) return points;
+  const pts = [...points].sort((a, b) => (a.x === b.x ? a.y - b.y : a.x - b.x));
+  const cross = (o, a, b) =>
+    (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+
+  const lower = [];
+  for (const p of pts) {
+    while (
+      lower.length >= 2 &&
+      cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0
+    ) {
+      lower.pop();
+    }
+    lower.push(p);
+  }
+
+  const upper = [];
+  for (let i = pts.length - 1; i >= 0; i -= 1) {
+    const p = pts[i];
+    while (
+      upper.length >= 2 &&
+      cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0
+    ) {
+      upper.pop();
+    }
+    upper.push(p);
+  }
+
+  lower.pop();
+  upper.pop();
+  return lower.concat(upper);
+}
+
+/**
+ * Tìm hình chữ nhật xoay nhỏ nhất và 4 góc tương ứng trên convex hull.
+ */
+function fitCardQuadFromHull(hull) {
+  if (hull.length < 4) return null;
+
+  let bestArea = Infinity;
+  let bestAngle = 0;
+  let bestW = 0;
+  let bestH = 0;
+  let bestCx = 0;
+  let bestCy = 0;
+
+  for (let i = 0; i < hull.length; i += 1) {
+    const p1 = hull[i];
+    const p2 = hull[(i + 1) % hull.length];
+    const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+
+    let minU = Infinity;
+    let maxU = -Infinity;
+    let minV = Infinity;
+    let maxV = -Infinity;
+
+    for (const p of hull) {
+      const u = p.x * cos + p.y * sin;
+      const v = -p.x * sin + p.y * cos;
+      if (u < minU) minU = u;
+      if (u > maxU) maxU = u;
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+    }
+
+    const w = maxU - minU;
+    const h = maxV - minV;
+    const area = w * h;
+    if (area < bestArea) {
+      bestArea = area;
+      bestAngle = angle;
+      bestW = w;
+      bestH = h;
+      const cu = (minU + maxU) / 2;
+      const cv = (minV + maxV) / 2;
+      bestCx = cu * cos - cv * sin;
+      bestCy = cu * sin + cv * cos;
+    }
+  }
+
+  const shortSide = Math.min(bestW, bestH);
+  const longSide = Math.max(bestW, bestH);
+  if (longSide < 24 || shortSide < 16) return null;
+  const ratio = shortSide / longSide;
+  if (ratio < 0.48 || ratio > 0.88) return null;
+
+  // Chiếu theo trục chính để bắt 4 góc thực tế (hỗ trợ nghiêng phối cảnh nhẹ).
+  const cos = Math.cos(bestAngle);
+  const sin = Math.sin(bestAngle);
+  let qTL = hull[0];
+  let qTR = hull[0];
+  let qBR = hull[0];
+  let qBL = hull[0];
+  let sTL = -Infinity;
+  let sTR = -Infinity;
+  let sBR = -Infinity;
+  let sBL = -Infinity;
+
+  for (const p of hull) {
+    const dx = p.x - bestCx;
+    const dy = p.y - bestCy;
+    const u = dx * cos + dy * sin;
+    const v = -dx * sin + dy * cos;
+
+    if (-u - v > sTL) { sTL = -u - v; qTL = p; }
+    if (u - v > sTR) { sTR = u - v; qTR = p; }
+    if (u + v > sBR) { sBR = u + v; qBR = p; }
+    if (-u + v > sBL) { sBL = -u + v; qBL = p; }
+  }
+
+  const ordered = orderCardCorners([qTL, qTR, qBR, qBL]);
+  return {
+    corners: ordered.corners,
+    boxArea: bestArea,
+    center: { x: bestCx, y: bestCy },
+    shortSide: ordered.shortSide,
+    longSide: ordered.longSide,
+  };
+}
+
+/**
+ * Giải ma trận Homography 3x3 ánh xạ từ (0..W, 0..H) sang 4 đỉnh quad trên ảnh gốc.
+ */
+function computeHomography(dstCorners) {
+  const src = [
+    [0, 0],
+    [WARP_W, 0],
+    [WARP_W, WARP_H],
+    [0, WARP_H],
+  ];
+
+  // Hệ 8x8: A * h = b
+  const A = [];
+  const b = [];
+  for (let i = 0; i < 4; i += 1) {
+    const [x, y] = src[i];
+    const u = dstCorners[i].x;
+    const v = dstCorners[i].y;
+    A.push([x, y, 1, 0, 0, 0, -x * u, -y * u]);
+    b.push(u);
+    A.push([0, 0, 0, x, y, 1, -x * v, -y * v]);
+    b.push(v);
+  }
+
+  // Khử Gauss với partial pivoting.
+  const n = 8;
+  for (let col = 0; col < n; col += 1) {
+    let pivot = col;
+    for (let r = col + 1; r < n; r += 1) {
+      if (Math.abs(A[r][col]) > Math.abs(A[pivot][col])) {
+        pivot = r;
+      }
+    }
+    [A[col], A[pivot]] = [A[pivot], A[col]];
+    [b[col], b[pivot]] = [b[pivot], b[col]];
+
+    const div = A[col][col];
+    if (Math.abs(div) < 1e-9) return null;
+
+    for (let j = col; j < n; j += 1) A[col][j] /= div;
+    b[col] /= div;
+
+    for (let r = 0; r < n; r += 1) {
+      if (r === col) continue;
+      const factor = A[r][col];
+      for (let j = col; j < n; j += 1) {
+        A[r][j] -= factor * A[col][j];
+      }
+      b[r] -= factor * b[col];
+    }
+  }
+
+  return [b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], 1];
 }
 
 function isCornerIndexZone(cx, cy) {
@@ -107,9 +247,12 @@ function isCornerIndexZone(cx, cy) {
 
 export class CardDetector {
   constructor() {
-    this.cv = null;
     this.procCanvas = document.createElement("canvas");
     this.procCtx = this.procCanvas.getContext("2d", { willReadFrequently: true });
+    this.warpedRgba = new Uint8ClampedArray(WARP_W * WARP_H * 4);
+    this.pipMask = new Uint8Array(WARP_W * WARP_H);
+    this.pipVisited = new Uint8Array(WARP_W * WARP_H);
+    this.pipQueue = new Int32Array(WARP_W * WARP_H);
     this.teamHistory = {
       red: { values: [], lastSeenMs: 0, lastCard: null },
       black: { values: [], lastSeenMs: 0, lastCard: null },
@@ -117,8 +260,8 @@ export class CardDetector {
   }
 
   async init() {
-    if (this.cv) return;
-    this.cv = await waitForOpenCv();
+    // Bộ nhận diện thuần JS khởi động tức thì, không cần tải WASM ngoài.
+    return Promise.resolve();
   }
 
   resetHistory() {
@@ -127,11 +270,10 @@ export class CardDetector {
   }
 
   detect(videoEl, nowMs) {
-    if (!this.cv || videoEl.readyState < 2 || !videoEl.videoWidth) {
+    if (videoEl.readyState < 2 || !videoEl.videoWidth) {
       return null;
     }
 
-    const cv = this.cv;
     const vw = videoEl.videoWidth;
     const vh = videoEl.videoHeight;
     const procW = PROC_WIDTH;
@@ -140,108 +282,142 @@ export class CardDetector {
     if (this.procCanvas.width !== procW || this.procCanvas.height !== procH) {
       this.procCanvas.width = procW;
       this.procCanvas.height = procH;
+      const total = procW * procH;
+      this.lumBuf = new Uint8Array(total);
+      this.chromaBuf = new Uint8Array(total);
+      this.whiteMask = new Uint8Array(total);
+      this.visited = new Uint8Array(total);
+      this.queue = new Int32Array(total);
     }
 
     this.procCtx.drawImage(videoEl, 0, 0, procW, procH);
-    const frameArea = procW * procH;
+    const imgData = this.procCtx.getImageData(0, 0, procW, procH).data;
 
-    let src = null;
-    let gray = null;
-    let blurred = null;
-    let edges = null;
-    let kernel = null;
-    let contours = null;
-    let hierarchy = null;
+    const total = procW * procH;
+    const lumBuf = this.lumBuf;
+    const chromaBuf = this.chromaBuf;
+    const whiteMask = this.whiteMask;
 
+    for (let i = 0; i < total; i += 1) {
+      const p = i * 4;
+      const r = imgData[p];
+      const g = imgData[p + 1];
+      const b = imgData[p + 2];
+      lumBuf[i] = (r * 77 + g * 150 + b * 29) >> 8;
+      chromaBuf[i] = Math.max(r, g, b) - Math.min(r, g, b);
+    }
+
+    // Tách vùng trắng lá bài với rào cản biên gradient để tách lá bài khỏi nền sáng.
+    whiteMask.fill(0);
+    for (let y = 1; y < procH - 1; y += 1) {
+      const row = y * procW;
+      for (let x = 1; x < procW - 1; x += 1) {
+        const idx = row + x;
+        const lum = lumBuf[idx];
+        if (lum < 105 || chromaBuf[idx] > 58) continue;
+
+        const gx = Math.abs(lumBuf[idx + 1] - lumBuf[idx - 1]);
+        const gy = Math.abs(lumBuf[idx + procW] - lumBuf[idx - procW]);
+        if (gx + gy < 46) {
+          whiteMask[idx] = 1;
+        }
+      }
+    }
+
+    // Tìm các vùng trắng liên thông ứng viên.
+    const visited = this.visited;
+    const queue = this.queue;
+    visited.fill(0);
+
+    const minArea = total * 0.012;
+    const maxArea = total * 0.48;
+    const candidates = [];
+
+    for (let startIdx = 0; startIdx < total; startIdx += 1) {
+      if (!whiteMask[startIdx] || visited[startIdx]) continue;
+
+      let head = 0;
+      let tail = 0;
+      queue[tail++] = startIdx;
+      visited[startIdx] = 1;
+
+      const boundary = [];
+      let minX = procW;
+      let maxX = 0;
+      let minY = procH;
+      let maxY = 0;
+
+      while (head < tail) {
+        const idx = queue[head++];
+        const x = idx % procW;
+        const y = (idx - x) / procW;
+
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+
+        let isEdge = false;
+        // 4-lân cận
+        if (x > 0) {
+          const n = idx - 1;
+          if (!whiteMask[n]) isEdge = true;
+          else if (!visited[n]) { visited[n] = 1; queue[tail++] = n; }
+        } else isEdge = true;
+
+        if (x < procW - 1) {
+          const n = idx + 1;
+          if (!whiteMask[n]) isEdge = true;
+          else if (!visited[n]) { visited[n] = 1; queue[tail++] = n; }
+        } else isEdge = true;
+
+        if (y > 0) {
+          const n = idx - procW;
+          if (!whiteMask[n]) isEdge = true;
+          else if (!visited[n]) { visited[n] = 1; queue[tail++] = n; }
+        } else isEdge = true;
+
+        if (y < procH - 1) {
+          const n = idx + procW;
+          if (!whiteMask[n]) isEdge = true;
+          else if (!visited[n]) { visited[n] = 1; queue[tail++] = n; }
+        } else isEdge = true;
+
+        if (isEdge) {
+          boundary.push({ x, y });
+        }
+      }
+
+      if (tail < minArea || tail > maxArea || boundary.length < 20) continue;
+
+      // Bỏ qua vật thể quá dẹt.
+      const bw = maxX - minX + 1;
+      const bh = maxY - minY + 1;
+      if (bw < 20 || bh < 20) continue;
+
+      const hull = convexHull(boundary);
+      const quad = fitCardQuadFromHull(hull);
+      if (!quad) continue;
+
+      const fillRatio = tail / Math.max(quad.boxArea, 1);
+      if (fillRatio < 0.48) continue;
+
+      candidates.push(quad);
+    }
+
+    candidates.sort((a, b) => b.boxArea - a.boxArea);
     const rawDetections = [];
 
-    try {
-      src = cv.imread(this.procCanvas);
-      gray = new cv.Mat();
-      blurred = new cv.Mat();
-      edges = new cv.Mat();
-      kernel = cv.Mat.ones(3, 3, cv.CV_8U);
-      contours = new cv.MatVector();
-      hierarchy = new cv.Mat();
-
-      cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
-      cv.GaussianBlur(gray, blurred, new cv.Size(5, 5), 0);
-      cv.Canny(blurred, edges, 45, 135);
-      cv.dilate(edges, edges, kernel);
-
-      cv.findContours(
-        edges,
-        contours,
-        hierarchy,
-        cv.RETR_LIST,
-        cv.CHAIN_APPROX_SIMPLE
+    for (const cand of candidates.slice(0, 6)) {
+      const duplicate = rawDetections.some(
+        (d) => dist(d.centerPx, cand.center) < Math.min(cand.shortSide * 0.45, 36)
       );
+      if (duplicate) continue;
 
-      const candidates = [];
-      for (let i = 0; i < contours.size(); i += 1) {
-        const cnt = contours.get(i);
-        const approx = new cv.Mat();
-        try {
-          const area = cv.contourArea(cnt);
-          if (area < frameArea * 0.012 || area > frameArea * 0.52) continue;
-
-          const peri = cv.arcLength(cnt, true);
-          cv.approxPolyDP(cnt, approx, 0.025 * peri, true);
-          if (approx.rows !== 4 || !cv.isContourConvex(approx)) continue;
-
-          const data = approx.data32S;
-          const pts = [
-            { x: data[0], y: data[1] },
-            { x: data[2], y: data[3] },
-            { x: data[4], y: data[5] },
-            { x: data[6], y: data[7] },
-          ];
-
-          const ordered = orderCardCorners(pts);
-          const ratio = ordered.shortSide / Math.max(ordered.longSide, 1);
-          if (ratio < 0.5 || ratio > 0.88) continue;
-          if (ordered.parallelRatioW < 0.65 || ordered.parallelRatioH < 0.65) continue;
-
-          const center = {
-            x: (pts[0].x + pts[1].x + pts[2].x + pts[3].x) / 4,
-            y: (pts[0].y + pts[1].y + pts[2].y + pts[3].y) / 4,
-          };
-
-          // Khử trùng lặp contour kép do dilate biên.
-          const duplicate = candidates.some(
-            (c) => dist(c.center, center) < Math.min(ordered.shortSide * 0.45, 36)
-          );
-          if (duplicate) continue;
-
-          candidates.push({
-            corners: ordered.corners,
-            center,
-            area,
-          });
-        } finally {
-          cnt.delete();
-          approx.delete();
-        }
+      const card = this._analyzeQuad(imgData, procW, procH, cand);
+      if (card) {
+        rawDetections.push(card);
       }
-
-      // Phân tích tối đa 6 ứng viên lớn nhất mỗi frame để giữ 30fps mượt.
-      candidates.sort((a, b) => b.area - a.area);
-      const topCandidates = candidates.slice(0, 6);
-
-      for (const cand of topCandidates) {
-        const card = this._analyzeCandidate(src, cand.corners, procW, procH);
-        if (card) {
-          rawDetections.push(card);
-        }
-      }
-    } finally {
-      src?.delete();
-      gray?.delete();
-      blurred?.delete();
-      edges?.delete();
-      kernel?.delete();
-      contours?.delete();
-      hierarchy?.delete();
     }
 
     const redRaw = rawDetections.find((d) => d.color === "red") || null;
@@ -259,175 +435,186 @@ export class CardDetector {
     };
   }
 
-  _analyzeCandidate(src, corners, procW, procH) {
-    const cv = this.cv;
-    let srcPts = null;
-    let dstPts = null;
-    let M = null;
-    let warped = null;
-    let pipMask = null;
-    let labels = null;
-    let stats = null;
-    let centroids = null;
+  _analyzeQuad(imgData, procW, procH, cand) {
+    const H = computeHomography(cand.corners);
+    if (!H) return null;
 
-    try {
-      srcPts = cv.matFromArray(4, 1, cv.CV_32FC2, [
-        corners[0].x, corners[0].y,
-        corners[1].x, corners[1].y,
-        corners[2].x, corners[2].y,
-        corners[3].x, corners[3].y,
-      ]);
-      dstPts = cv.matFromArray(4, 1, cv.CV_32FC2, [
-        0, 0,
-        WARP_W, 0,
-        WARP_W, WARP_H,
-        0, WARP_H,
-      ]);
+    const warped = this.warpedRgba;
+    for (let y = 0; y < WARP_H; y += 1) {
+      for (let x = 0; x < WARP_W; x += 1) {
+        const w = H[6] * x + H[7] * y + H[8];
+        const sx = Math.round((H[0] * x + H[1] * y + H[2]) / w);
+        const sy = Math.round((H[3] * x + H[4] * y + H[5]) / w);
+        const dstIdx = (y * WARP_W + x) * 4;
 
-      M = cv.getPerspectiveTransform(srcPts, dstPts);
-      warped = new cv.Mat();
-      cv.warpPerspective(src, warped, M, new cv.Size(WARP_W, WARP_H));
-
-      const data = warped.data;
-      const lumSamples = [];
-
-      // Lấy mẫu độ sáng nền trắng bên trong lá bài.
-      for (let y = 16; y < WARP_H - 16; y += 3) {
-        for (let x = 16; x < WARP_W - 16; x += 3) {
-          const idx = (y * WARP_W + x) * 4;
-          const lum = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
-          lumSamples.push(lum);
+        if (sx < 0 || sx >= procW || sy < 0 || sy >= procH) {
+          warped[dstIdx] = 0;
+          warped[dstIdx + 1] = 0;
+          warped[dstIdx + 2] = 0;
+          warped[dstIdx + 3] = 255;
+        } else {
+          const srcIdx = (sy * procW + sx) * 4;
+          warped[dstIdx] = imgData[srcIdx];
+          warped[dstIdx + 1] = imgData[srcIdx + 1];
+          warped[dstIdx + 2] = imgData[srcIdx + 2];
+          warped[dstIdx + 3] = 255;
         }
       }
+    }
 
-      lumSamples.sort((a, b) => a - b);
-      const whiteRef = lumSamples[Math.floor(lumSamples.length * 0.78)] || 0;
-      if (whiteRef < 118) {
-        return null; // Không phải nền trắng lá bài.
-      }
-
-      // Đếm pixel mực Đỏ vs Đen trong vùng lõi (loại bỏ góc index).
-      let redPixels = 0;
-      let blackPixels = 0;
-
-      for (let y = 14; y < WARP_H - 14; y += 1) {
-        for (let x = 14; x < WARP_W - 14; x += 1) {
-          if (isCornerIndexZone(x, y)) continue;
-          const idx = (y * WARP_W + x) * 4;
-          const r = data[idx];
-          const g = data[idx + 1];
-          const b = data[idx + 2];
-          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-          const chroma = Math.max(r, g, b) - Math.min(r, g, b);
-          const redness = r - Math.max(g, b);
-
-          if (redness > 26 && r > g * 1.22 && r > b * 1.22 && r > 70) {
-            redPixels += 1;
-          } else if (lum < whiteRef * 0.67 && lum < 148 && chroma < 45) {
-            blackPixels += 1;
-          }
-        }
-      }
-
-      let color = null;
-      if (redPixels >= 50 && redPixels > blackPixels * 1.15) {
-        color = "red";
-      } else if (blackPixels >= 50 && blackPixels > redPixels * 1.15) {
-        color = "black";
-      } else {
-        return null;
-      }
-
-      // Tạo mask nhị phân chỉ giữ các pip thuộc màu đã nhận diện.
-      pipMask = new cv.Mat.zeros(WARP_H, WARP_W, cv.CV_8UC1);
-      const maskData = pipMask.data;
-
-      for (let y = 10; y < WARP_H - 10; y += 1) {
-        for (let x = 10; x < WARP_W - 10; x += 1) {
-          if (isCornerIndexZone(x, y)) continue;
-          const idx = (y * WARP_W + x) * 4;
-          const r = data[idx];
-          const g = data[idx + 1];
-          const b = data[idx + 2];
-          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-          const chroma = Math.max(r, g, b) - Math.min(r, g, b);
-          const redness = r - Math.max(g, b);
-
-          const isMatch =
-            color === "red"
-              ? redness > 24 && r > g * 1.2 && r > b * 1.2 && r > 65
-              : lum < whiteRef * 0.68 && lum < 150 && chroma < 48;
-
-          if (isMatch) {
-            maskData[y * WARP_W + x] = 255;
-          }
-        }
-      }
-
-      labels = new cv.Mat();
-      stats = new cv.Mat();
-      centroids = new cv.Mat();
-      const numLabels = cv.connectedComponentsWithStats(
-        pipMask,
-        labels,
-        stats,
-        centroids,
-        8,
-        cv.CV_32S
-      );
-
-      const blobs = [];
-      for (let lbl = 1; lbl < numLabels; lbl += 1) {
-        const left = stats.intAt(lbl, cv.CC_STAT_LEFT);
-        const top = stats.intAt(lbl, cv.CC_STAT_TOP);
-        const w = stats.intAt(lbl, cv.CC_STAT_WIDTH);
-        const h = stats.intAt(lbl, cv.CC_STAT_HEIGHT);
-        const area = stats.intAt(lbl, cv.CC_STAT_AREA);
-        const cx = centroids.doubleAt(lbl, 0);
-        const cy = centroids.doubleAt(lbl, 1);
-
-        if (isCornerIndexZone(cx, cy)) continue;
-        if (left <= 7 || top <= 7 || left + w >= WARP_W - 7 || top + h >= WARP_H - 7) {
-          continue;
-        }
-        if (area < 42 || area > 5400) continue;
-
-        const aspect = w / Math.max(h, 1);
-        if (aspect < 0.35 || aspect > 2.4) continue;
-
-        blobs.push({ area, cx, cy });
-      }
-
-      if (blobs.length === 0) return null;
-
-      // Lọc nhiễu nhỏ so với kích thước pip trung vị khi có từ 2 pip trở lên.
-      let filtered = blobs;
-      if (blobs.length >= 2) {
-        const areas = blobs.map((b) => b.area).sort((a, b) => a - b);
-        const medianArea = areas[Math.floor(areas.length / 2)];
-        filtered = blobs.filter(
-          (b) => b.area >= medianArea * 0.36 && b.area <= medianArea * 2.8
+    const lumSamples = [];
+    for (let y = 16; y < WARP_H - 16; y += 3) {
+      for (let x = 16; x < WARP_W - 16; x += 3) {
+        const idx = (y * WARP_W + x) * 4;
+        lumSamples.push(
+          0.299 * warped[idx] + 0.587 * warped[idx + 1] + 0.114 * warped[idx + 2]
         );
       }
-
-      const value = filtered.length;
-      if (value < 1 || value > 9) return null;
-
-      return {
-        color,
-        value,
-        quad: corners.map((p) => ({ x: p.x / procW, y: p.y / procH })),
-      };
-    } finally {
-      srcPts?.delete();
-      dstPts?.delete();
-      M?.delete();
-      warped?.delete();
-      pipMask?.delete();
-      labels?.delete();
-      stats?.delete();
-      centroids?.delete();
     }
+    lumSamples.sort((a, b) => a - b);
+    const whiteRef = lumSamples[Math.floor(lumSamples.length * 0.78)] || 0;
+    if (whiteRef < 115) return null;
+
+    let redPixels = 0;
+    let blackPixels = 0;
+
+    for (let y = 14; y < WARP_H - 14; y += 1) {
+      for (let x = 14; x < WARP_W - 14; x += 1) {
+        if (isCornerIndexZone(x, y)) continue;
+        const idx = (y * WARP_W + x) * 4;
+        const r = warped[idx];
+        const g = warped[idx + 1];
+        const b = warped[idx + 2];
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+        const redness = r - Math.max(g, b);
+
+        if (redness > 26 && r > g * 1.22 && r > b * 1.22 && r > 70) {
+          redPixels += 1;
+        } else if (lum < whiteRef * 0.67 && lum < 148 && chroma < 46) {
+          blackPixels += 1;
+        }
+      }
+    }
+
+    let color = null;
+    if (redPixels >= 45 && redPixels > blackPixels * 1.15) {
+      color = "red";
+    } else if (blackPixels >= 45 && blackPixels > redPixels * 1.15) {
+      color = "black";
+    } else {
+      return null;
+    }
+
+    // Dựng mask pip nhị phân cho đúng màu đã phân loại.
+    const pipMask = this.pipMask;
+    pipMask.fill(0);
+
+    for (let y = 10; y < WARP_H - 10; y += 1) {
+      for (let x = 10; x < WARP_W - 10; x += 1) {
+        if (isCornerIndexZone(x, y)) continue;
+        const idx = (y * WARP_W + x) * 4;
+        const r = warped[idx];
+        const g = warped[idx + 1];
+        const b = warped[idx + 2];
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+        const redness = r - Math.max(g, b);
+
+        const match =
+          color === "red"
+            ? redness > 24 && r > g * 1.2 && r > b * 1.2 && r > 65
+            : lum < whiteRef * 0.68 && lum < 150 && chroma < 48;
+
+        if (match) {
+          pipMask[y * WARP_W + x] = 1;
+        }
+      }
+    }
+
+    // Đếm connected components 8-lân cận trong pipMask.
+    const visited = this.pipVisited;
+    const queue = this.pipQueue;
+    visited.fill(0);
+
+    const blobs = [];
+    for (let i = 0; i < WARP_W * WARP_H; i += 1) {
+      if (!pipMask[i] || visited[i]) continue;
+
+      let head = 0;
+      let tail = 0;
+      queue[tail++] = i;
+      visited[i] = 1;
+
+      let minX = WARP_W;
+      let maxX = 0;
+      let minY = WARP_H;
+      let maxY = 0;
+      let sumX = 0;
+      let sumY = 0;
+
+      while (head < tail) {
+        const idx = queue[head++];
+        const x = idx % WARP_W;
+        const y = (idx - x) / WARP_W;
+
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        sumX += x;
+        sumY += y;
+
+        for (let dy = -1; dy <= 1; dy += 1) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= WARP_H) continue;
+          for (let dx = -1; dx <= 1; dx += 1) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = x + dx;
+            if (nx < 0 || nx >= WARP_W) continue;
+            const nIdx = ny * WARP_W + nx;
+            if (pipMask[nIdx] && !visited[nIdx]) {
+              visited[nIdx] = 1;
+              queue[tail++] = nIdx;
+            }
+          }
+        }
+      }
+
+      const cx = sumX / tail;
+      const cy = sumY / tail;
+      const w = maxX - minX + 1;
+      const h = maxY - minY + 1;
+      const aspect = w / Math.max(h, 1);
+
+      if (isCornerIndexZone(cx, cy)) continue;
+      if (minX <= 7 || minY <= 7 || maxX >= WARP_W - 7 || maxY >= WARP_H - 7) continue;
+      if (tail < 36 || tail > 5400) continue;
+      if (aspect < 0.35 || aspect > 2.4) continue;
+
+      blobs.push({ area: tail, cx, cy });
+    }
+
+    if (blobs.length === 0) return null;
+
+    let filtered = blobs;
+    if (blobs.length >= 2) {
+      const areas = blobs.map((b) => b.area).sort((a, b) => a - b);
+      const medianArea = areas[Math.floor(areas.length / 2)];
+      filtered = blobs.filter(
+        (b) => b.area >= medianArea * 0.36 && b.area <= medianArea * 2.8
+      );
+    }
+
+    const value = filtered.length;
+    if (value < 1 || value > 9) return null;
+
+    return {
+      color,
+      value,
+      centerPx: cand.center,
+      quad: cand.corners.map((p) => ({ x: p.x / procW, y: p.y / procH })),
+    };
   }
 
   _smoothTeam(color, rawCard, nowMs) {
@@ -479,7 +666,7 @@ export class CardDetector {
 
     for (const card of toDraw) {
       const pts = card.quad.map((p) => ({
-        x: (1 - p.x) * width, // Khớp video đã lật gương.
+        x: (1 - p.x) * width,
         y: p.y * height,
       }));
 

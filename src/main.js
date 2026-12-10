@@ -136,12 +136,12 @@ async function ensureCameraAndOpenCv() {
   if (isInitializing) return false;
 
   isInitializing = true;
-  setAiStatus("loading", "Đang mở camera & nạp OpenCV...");
+  setAiStatus("loading", "Đang mở camera...");
   mainStartBtn.disabled = true;
   startOverlayBtn.disabled = true;
-  placeholderTitle.textContent = "Đang khởi động AI Camera...";
+  placeholderTitle.textContent = "Đang mở webcam...";
   placeholderDesc.textContent =
-    "Vui lòng cấp quyền webcam và đợi giây lát để nạp bộ nhận diện lá bài Tây.";
+    "Vui lòng bấm Cho phép (Allow) trên thông báo quyền camera của trình duyệt.";
 
   try {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -150,8 +150,8 @@ async function ensureCameraAndOpenCv() {
 
     const stream = await navigator.mediaDevices.getUserMedia({
       video: {
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
+        width: { ideal: 640 },
+        height: { ideal: 480 },
         facingMode: "user",
       },
       audio: false,
@@ -180,11 +180,11 @@ async function ensureCameraAndOpenCv() {
     return true;
   } catch (err) {
     console.error(err);
-    setAiStatus("error", "Lỗi camera / OpenCV");
+    setAiStatus("error", "Lỗi mở camera");
     placeholderTitle.textContent = "Không thể bật AI Camera";
     placeholderDesc.textContent =
       err?.message ||
-      "Hãy kiểm tra quyền webcam và kết nối mạng rồi thử lại.";
+      "Hãy kiểm tra quyền webcam (hoặc đóng ứng dụng khác đang dùng camera) rồi thử lại.";
     startOverlayBtn.textContent = "Thử lại";
     return false;
   } finally {
