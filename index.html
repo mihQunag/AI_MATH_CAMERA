@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Camera — Đếm Ngón Tay Giải Toán (1–10)</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">🖐️</div>
+        <div>
+          <h1>AI Camera Toán Học</h1>
+          <p class="subtitle">Giơ 1–10 ngón tay để trả lời phép tính</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="toggleSkeletonBtn" class="chip-btn active" type="button" aria-pressed="true">
+          <span class="dot"></span>
+          <span>Khung xương: Bật</span>
+        </button>
+        <button id="toggleSoundBtn" class="chip-btn active" type="button" aria-pressed="true">
+          <span class="dot"></span>
+          <span>Âm thanh: Bật</span>
+        </button>
+        <div id="aiStatusBadge" class="status-badge status-idle">
+          Chưa bật camera
+        </div>
+      </div>
+    </header>
+
+    <main class="main-grid">
+      <!-- Camera & Hand Tracking Panel -->
+      <section class="camera-card" aria-label="Khung hình AI Camera">
+        <div class="camera-stage" id="cameraStage">
+          <video id="webcamVideo" playsinline autoplay muted></video>
+          <canvas id="overlayCanvas"></canvas>
+
+          <!-- Overlay khi chưa bật camera / đang tải model -->
+          <div id="cameraPlaceholder" class="camera-placeholder">
+            <div class="placeholder-content">
+              <div class="placeholder-emoji">📷</div>
+              <h2 id="placeholderTitle">Sẵn sàng khởi động AI Camera</h2>
+              <p id="placeholderDesc">
+                Nhấn nút <strong>Bắt đầu chơi</strong> để mở webcam và tải mô hình nhận diện bàn tay.
+              </p>
+              <button id="startOverlayBtn" class="primary-btn" type="button">
+                Bắt đầu chơi ngay
+              </button>
+            </div>
+          </div>
+
+          <!-- HUD hiển thị số ngón đang nhận diện -->
+          <div class="camera-hud">
+            <div class="finger-pill" id="fingerPill">
+              <span class="finger-label">Số ngón đang giơ</span>
+              <strong class="finger-value" id="detectedFingersValue">—</strong>
+            </div>
+            <div class="hands-pill" id="handsPill">
+              <span id="handsDetailText">0 bàn tay</span>
+            </div>
+          </div>
+
+          <!-- Thanh tiến trình giữ tay để chốt đáp án -->
+          <div class="hold-bar-wrap" id="holdBarWrap" hidden>
+            <div class="hold-bar-header">
+              <span id="holdBarLabel">Đang giữ đáp án...</span>
+              <span id="holdBarPercent">0%</span>
+            </div>
+            <div class="hold-bar-track">
+              <div class="hold-bar-fill" id="holdBarFill"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="camera-tips">
+          <span>💡 <strong>Mẹo:</strong> Đặt 1 hoặc 2 bàn tay rõ nét trước camera. Đáp án từ <strong>1–10</strong>, giữ ổn định <strong>1.4 giây</strong> để chốt.</span>
+        </div>
+      </section>
+
+      <!-- Game & Controls Panel -->
+      <section class="game-panel" aria-label="Bảng phép tính và điều khiển">
+        <!-- Cài đặt chế độ -->
+        <div class="card settings-card">
+          <div class="setting-row">
+            <span class="setting-label">Chế độ chơi</span>
+            <div class="segmented" id="modeSelector" role="group" aria-label="Chọn chế độ chơi">
+              <button type="button" class="seg-btn active" data-mode="turn">Theo lượt (10 câu)</button>
+              <button type="button" class="seg-btn" data-mode="endless">Vô tận</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <span class="setting-label">Phép tính</span>
+            <div class="segmented" id="opSelector" role="group" aria-label="Chọn loại phép tính">
+              <button type="button" class="seg-btn active" data-op="mixed">Cộng &amp; Trừ</button>
+              <button type="button" class="seg-btn" data-op="add">Chỉ Cộng (+)</button>
+              <button type="button" class="seg-btn" data-op="sub">Chỉ Trừ (−)</button>
+            </div>
+          </div>
+
+          <div class="action-row">
+            <button id="mainStartBtn" class="primary-btn full-width" type="button">
+              Bắt đầu chơi
+            </button>
+            <button id="skipBtn" class="ghost-btn" type="button" disabled title="Đổi sang phép tính khác">
+              Đổi câu
+            </button>
+          </div>
+        </div>
+
+        <!-- Bảng chỉ số -->
+        <div class="stats-grid">
+          <div class="stat-box">
+            <span class="stat-label">Tiến độ</span>
+            <strong class="stat-value" id="progressStat">0 / 10</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Điểm</span>
+            <strong class="stat-value accent-green" id="scoreStat">0</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Chuỗi đúng</span>
+            <strong class="stat-value accent-amber" id="streakStat">0</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label" id="fourthStatLabel">Thời gian</span>
+            <strong class="stat-value" id="fourthStatValue">00:00</strong>
+          </div>
+        </div>
+
+        <!-- Thẻ câu hỏi chính -->
+        <div class="card question-card" id="questionCard">
+          <div class="question-meta">
+            <span id="questionBadge" class="question-badge">Chờ bắt đầu</span>
+            <span id="wrongCountBadge" class="wrong-badge">Sai: 0</span>
+          </div>
+
+          <div class="equation-display" id="equationDisplay">
+            ? + ? = ?
+          </div>
+
+          <div class="feedback-banner state-idle" id="feedbackBanner">
+            <strong id="feedbackTitle">Nhấn "Bắt đầu chơi" để nhận phép tính</strong>
+            <span id="feedbackSub">Đáp án luôn nằm trong khoảng từ 1 đến 10.</span>
+          </div>
+        </div>
+
+        <!-- Màn hình tổng kết lượt 10 câu -->
+        <div class="card summary-card" id="summaryCard" hidden>
+          <h2>Hoàn thành lượt chơi! 🎉</h2>
+          <div class="summary-grid">
+            <div class="summary-item">
+              <span>Tổng điểm</span>
+              <strong id="sumScore">0</strong>
+            </div>
+            <div class="summary-item">
+              <span>Số câu đúng</span>
+              <strong id="sumCorrect">10 / 10</strong>
+            </div>
+            <div class="summary-item">
+              <span>Số lần giơ sai</span>
+              <strong id="sumWrong">0</strong>
+            </div>
+            <div class="summary-item">
+              <span>Thời gian</span>
+              <strong id="sumTime">00:00</strong>
+            </div>
+          </div>
+          <button id="playAgainBtn" class="primary-btn full-width" type="button">
+            Chơi lượt mới
+          </button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
