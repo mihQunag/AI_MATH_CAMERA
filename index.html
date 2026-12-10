@@ -3,24 +3,24 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI Camera — Đếm Ngón Tay Giải Toán (1–10)</title>
+  <title>AI Camera — Đấu Bài Tây Giải Toán (1–9)</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <div class="app-shell">
     <header class="topbar">
       <div class="brand">
-        <div class="brand-icon" aria-hidden="true">🖐️</div>
+        <div class="brand-icon" aria-hidden="true">🃏</div>
         <div>
-          <h1>AI Camera Toán Học</h1>
-          <p class="subtitle">Giơ 1–10 ngón tay để trả lời phép tính</p>
+          <h1>AI Camera Đấu Toán Bài Tây</h1>
+          <p class="subtitle">2 Đội Đỏ vs Đen • Giơ lá bài A–9 để giành điểm nhanh nhất</p>
         </div>
       </div>
 
       <div class="topbar-actions">
-        <button id="toggleSkeletonBtn" class="chip-btn active" type="button" aria-pressed="true">
+        <button id="toggleOverlayBtn" class="chip-btn active" type="button" aria-pressed="true">
           <span class="dot"></span>
-          <span>Khung xương: Bật</span>
+          <span>Khung nhận diện: Bật</span>
         </button>
         <button id="toggleSoundBtn" class="chip-btn active" type="button" aria-pressed="true">
           <span class="dot"></span>
@@ -33,60 +33,67 @@
     </header>
 
     <main class="main-grid">
-      <!-- Camera & Hand Tracking Panel -->
+      <!-- Khung Camera & Nhận diện bài -->
       <section class="camera-card" aria-label="Khung hình AI Camera">
         <div class="camera-stage" id="cameraStage">
           <video id="webcamVideo" playsinline autoplay muted></video>
           <canvas id="overlayCanvas"></canvas>
 
-          <!-- Overlay khi chưa bật camera / đang tải model -->
           <div id="cameraPlaceholder" class="camera-placeholder">
             <div class="placeholder-content">
-              <div class="placeholder-emoji">📷</div>
+              <div class="placeholder-emoji">🃏</div>
               <h2 id="placeholderTitle">Sẵn sàng khởi động AI Camera</h2>
               <p id="placeholderDesc">
-                Nhấn nút <strong>Bắt đầu chơi</strong> để mở webcam và tải mô hình nhận diện bàn tay.
+                Nhấn <strong>Bắt đầu trận đấu</strong> để mở webcam, nạp OpenCV và phân đội bằng lá bài Đỏ / Đen.
               </p>
               <button id="startOverlayBtn" class="primary-btn" type="button">
-                Bắt đầu chơi ngay
+                Bắt đầu trận đấu
               </button>
             </div>
           </div>
 
-          <!-- HUD hiển thị số ngón đang nhận diện -->
+          <!-- HUD hiển thị lá bài Đỏ & Đen đang nhận diện -->
           <div class="camera-hud">
-            <div class="finger-pill" id="fingerPill">
-              <span class="finger-label">Số ngón đang giơ</span>
-              <strong class="finger-value" id="detectedFingersValue">—</strong>
+            <div class="detect-pill pill-red">
+              <span class="pill-dot red"></span>
+              <span>Đỏ (♥♦):</span>
+              <strong id="hudRedCard">—</strong>
             </div>
-            <div class="hands-pill" id="handsPill">
-              <span id="handsDetailText">0 bàn tay</span>
+            <div class="detect-pill pill-black">
+              <span class="pill-dot black"></span>
+              <span>Đen (♠♣):</span>
+              <strong id="hudBlackCard">—</strong>
             </div>
           </div>
 
-          <!-- Thanh tiến trình giữ tay để chốt đáp án -->
-          <div class="hold-bar-wrap" id="holdBarWrap" hidden>
-            <div class="hold-bar-header">
-              <span id="holdBarLabel">Đang giữ đáp án...</span>
-              <span id="holdBarPercent">0%</span>
+          <!-- Thanh tiến trình giành điểm -->
+          <div class="race-bars" id="raceBars" hidden>
+            <div class="race-row" id="redRaceRow" hidden>
+              <span class="race-label red-text">Đội Đỏ đang giữ đúng</span>
+              <div class="race-track">
+                <div class="race-fill red-fill" id="redRaceFill"></div>
+              </div>
             </div>
-            <div class="hold-bar-track">
-              <div class="hold-bar-fill" id="holdBarFill"></div>
+            <div class="race-row" id="blackRaceRow" hidden>
+              <span class="race-label black-text">Đội Đen đang giữ đúng</span>
+              <div class="race-track">
+                <div class="race-fill black-fill" id="blackRaceFill"></div>
+              </div>
             </div>
           </div>
         </div>
 
         <div class="camera-tips">
-          <span>💡 <strong>Mẹo:</strong> Đặt 1 hoặc 2 bàn tay rõ nét trước camera. Đáp án từ <strong>1–10</strong>, giữ ổn định <strong>1.4 giây</strong> để chốt.</span>
+          <span>💡 <strong>Mẹo nhận diện chuẩn:</strong> Dùng bài Tây số <strong>A (1) đến 9</strong>, cầm ở mép dưới để không che các biểu tượng ở giữa, hướng mặt bài rõ về camera.</span>
         </div>
       </section>
 
-      <!-- Game & Controls Panel -->
-      <section class="game-panel" aria-label="Bảng phép tính và điều khiển">
+      <!-- Bảng thi đấu 2 đội & Phép tính -->
+      <section class="game-panel" aria-label="Bảng điểm và câu hỏi">
         <!-- Cài đặt chế độ -->
         <div class="card settings-card">
           <div class="setting-row">
-            <span class="setting-label">Chế độ chơi</span>
+            <span class="setting-label">Chế độ thi đấu</span>
             <div class="segmented" id="modeSelector" role="group" aria-label="Chọn chế độ chơi">
               <button type="button" class="seg-btn active" data-mode="turn">Theo lượt (10 câu)</button>
               <button type="button" class="seg-btn" data-mode="endless">Vô tận</button>
@@ -94,8 +101,8 @@
           </div>
 
           <div class="setting-row">
-            <span class="setting-label">Phép tính</span>
-            <div class="segmented" id="opSelector" role="group" aria-label="Chọn loại phép tính">
+            <span class="setting-label">Phép tính (Đáp án 1–9)</span>
+            <div class="segmented" id="opSelector" role="group" aria-label="Chọn phép tính">
               <button type="button" class="seg-btn active" data-op="mixed">Cộng &amp; Trừ</button>
               <button type="button" class="seg-btn" data-op="add">Chỉ Cộng (+)</button>
               <button type="button" class="seg-btn" data-op="sub">Chỉ Trừ (−)</button>
@@ -104,80 +111,84 @@
 
           <div class="action-row">
             <button id="mainStartBtn" class="primary-btn full-width" type="button">
-              Bắt đầu chơi
+              Bắt đầu trận đấu
             </button>
-            <button id="skipBtn" class="ghost-btn" type="button" disabled title="Đổi sang phép tính khác">
+            <button id="skipBtn" class="ghost-btn" type="button" disabled title="Đổi sang câu hỏi khác">
               Đổi câu
             </button>
           </div>
         </div>
 
-        <!-- Bảng chỉ số -->
-        <div class="stats-grid">
-          <div class="stat-box">
-            <span class="stat-label">Tiến độ</span>
-            <strong class="stat-value" id="progressStat">0 / 10</strong>
+        <!-- Bảng điểm 2 đội -->
+        <div class="scoreboard">
+          <div class="team-card team-red" id="teamRedCard">
+            <div class="team-header">
+              <span class="team-badge red">♥ ♦ ĐỘI ĐỎ</span>
+              <span class="team-status" id="teamRedStatus">Chưa phân đội</span>
+            </div>
+            <div class="team-score" id="redScoreValue">0</div>
+            <div class="team-meta" id="redWinsMeta">0 câu thắng</div>
           </div>
-          <div class="stat-box">
-            <span class="stat-label">Điểm</span>
-            <strong class="stat-value accent-green" id="scoreStat">0</strong>
+
+          <div class="vs-divider">
+            <span>VS</span>
+            <small id="progressBadge">0 / 10</small>
+            <small id="timerBadge">00:00</small>
           </div>
-          <div class="stat-box">
-            <span class="stat-label">Chuỗi đúng</span>
-            <strong class="stat-value accent-amber" id="streakStat">0</strong>
-          </div>
-          <div class="stat-box">
-            <span class="stat-label" id="fourthStatLabel">Thời gian</span>
-            <strong class="stat-value" id="fourthStatValue">00:00</strong>
+
+          <div class="team-card team-black" id="teamBlackCard">
+            <div class="team-header">
+              <span class="team-badge black">♠ ♣ ĐỘI ĐEN</span>
+              <span class="team-status" id="teamBlackStatus">Chưa phân đội</span>
+            </div>
+            <div class="team-score" id="blackScoreValue">0</div>
+            <div class="team-meta" id="blackWinsMeta">0 câu thắng</div>
           </div>
         </div>
 
-        <!-- Thẻ câu hỏi chính -->
+        <!-- Thẻ câu hỏi / Phân đội -->
         <div class="card question-card" id="questionCard">
           <div class="question-meta">
             <span id="questionBadge" class="question-badge">Chờ bắt đầu</span>
-            <span id="wrongCountBadge" class="wrong-badge">Sai: 0</span>
+            <span id="phaseBadge" class="phase-badge">Chuẩn bị</span>
           </div>
 
           <div class="equation-display" id="equationDisplay">
-            ? + ? = ?
+            ĐỘI ĐỎ vs ĐỘI ĐEN
           </div>
 
           <div class="feedback-banner state-idle" id="feedbackBanner">
-            <strong id="feedbackTitle">Nhấn "Bắt đầu chơi" để nhận phép tính</strong>
-            <span id="feedbackSub">Đáp án luôn nằm trong khoảng từ 1 đến 10.</span>
+            <strong id="feedbackTitle">Nhấn "Bắt đầu trận đấu" để phân đội</strong>
+            <span id="feedbackSub">Mỗi người chơi giơ 1 lá bài Đỏ hoặc Đen trước camera.</span>
           </div>
         </div>
 
-        <!-- Màn hình tổng kết lượt 10 câu -->
+        <!-- Tổng kết lượt 10 câu -->
         <div class="card summary-card" id="summaryCard" hidden>
-          <h2>Hoàn thành lượt chơi! 🎉</h2>
+          <h2 id="summaryWinnerTitle">Kết quả trận đấu! 🏆</h2>
           <div class="summary-grid">
-            <div class="summary-item">
-              <span>Tổng điểm</span>
-              <strong id="sumScore">0</strong>
+            <div class="summary-item red-box">
+              <span>Đội Đỏ (♥♦)</span>
+              <strong id="sumRedScore">0 điểm</strong>
+              <small id="sumRedWins">0 câu thắng</small>
             </div>
-            <div class="summary-item">
-              <span>Số câu đúng</span>
-              <strong id="sumCorrect">10 / 10</strong>
-            </div>
-            <div class="summary-item">
-              <span>Số lần giơ sai</span>
-              <strong id="sumWrong">0</strong>
-            </div>
-            <div class="summary-item">
-              <span>Thời gian</span>
-              <strong id="sumTime">00:00</strong>
+            <div class="summary-item black-box">
+              <span>Đội Đen (♠♣)</span>
+              <strong id="sumBlackScore">0 điểm</strong>
+              <small id="sumBlackWins">0 câu thắng</small>
             </div>
           </div>
+          <p class="summary-time" id="sumTimeText">Thời gian: 00:00</p>
           <button id="playAgainBtn" class="primary-btn full-width" type="button">
-            Chơi lượt mới
+            Đấu lượt mới (giữ đội hoặc phân lại)
           </button>
         </div>
       </section>
     </main>
   </div>
 
+  <!-- Nạp OpenCV.js WASM trước main.js -->
+  <script async src="https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0-release.1/dist/opencv.js"></script>
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>

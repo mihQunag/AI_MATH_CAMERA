@@ -44,15 +44,15 @@ export class SoundEffects {
     osc.stop(now + durationSec + 0.02);
   }
 
-  playCorrect() {
-    this._playTone(523.25, 0, 0.14, "triangle", 0.18); // C5
-    this._playTone(659.25, 0.09, 0.16, "triangle", 0.18); // E5
-    this._playTone(783.99, 0.18, 0.24, "triangle", 0.2); // G5
+  playTeamConfirmed() {
+    this._playTone(587.33, 0, 0.12, "sine", 0.16);
+    this._playTone(880.0, 0.08, 0.18, "sine", 0.16);
   }
 
-  playWrong() {
-    this._playTone(240, 0, 0.16, "sawtooth", 0.1);
-    this._playTone(185, 0.14, 0.24, "sawtooth", 0.1);
+  playCorrect() {
+    this._playTone(523.25, 0, 0.14, "triangle", 0.18);
+    this._playTone(659.25, 0.08, 0.16, "triangle", 0.18);
+    this._playTone(783.99, 0.16, 0.24, "triangle", 0.2);
   }
 
   playRoundComplete() {

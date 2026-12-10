@@ -1,4 +1,4 @@
-import { HandTracker } from "./handTracker.js";
+import { CardDetector } from "./cardDetector.js";
 import { GAME_STATES, MathGame, TURN_TOTAL_QUESTIONS } from "./mathGame.js";
 import { SoundEffects } from "./soundEffects.js";
 
@@ -12,59 +12,68 @@ const placeholderTitle = document.getElementById("placeholderTitle");
 const placeholderDesc = document.getElementById("placeholderDesc");
 const startOverlayBtn = document.getElementById("startOverlayBtn");
 
-const toggleSkeletonBtn = document.getElementById("toggleSkeletonBtn");
+const toggleOverlayBtn = document.getElementById("toggleOverlayBtn");
 const toggleSoundBtn = document.getElementById("toggleSoundBtn");
 const aiStatusBadge = document.getElementById("aiStatusBadge");
 
-const detectedFingersValue = document.getElementById("detectedFingersValue");
-const handsDetailText = document.getElementById("handsDetailText");
-const holdBarWrap = document.getElementById("holdBarWrap");
-const holdBarLabel = document.getElementById("holdBarLabel");
-const holdBarPercent = document.getElementById("holdBarPercent");
-const holdBarFill = document.getElementById("holdBarFill");
+const hudRedCard = document.getElementById("hudRedCard");
+const hudBlackCard = document.getElementById("hudBlackCard");
+const raceBars = document.getElementById("raceBars");
+const redRaceRow = document.getElementById("redRaceRow");
+const redRaceFill = document.getElementById("redRaceFill");
+const blackRaceRow = document.getElementById("blackRaceRow");
+const blackRaceFill = document.getElementById("blackRaceFill");
 
 const modeSelector = document.getElementById("modeSelector");
 const opSelector = document.getElementById("opSelector");
 const mainStartBtn = document.getElementById("mainStartBtn");
 const skipBtn = document.getElementById("skipBtn");
 
-const progressStat = document.getElementById("progressStat");
-const scoreStat = document.getElementById("scoreStat");
-const streakStat = document.getElementById("streakStat");
-const fourthStatLabel = document.getElementById("fourthStatLabel");
-const fourthStatValue = document.getElementById("fourthStatValue");
+const teamRedCard = document.getElementById("teamRedCard");
+const teamRedStatus = document.getElementById("teamRedStatus");
+const redScoreValue = document.getElementById("redScoreValue");
+const redWinsMeta = document.getElementById("redWinsMeta");
+
+const progressBadge = document.getElementById("progressBadge");
+const timerBadge = document.getElementById("timerBadge");
+
+const teamBlackCard = document.getElementById("teamBlackCard");
+const teamBlackStatus = document.getElementById("teamBlackStatus");
+const blackScoreValue = document.getElementById("blackScoreValue");
+const blackWinsMeta = document.getElementById("blackWinsMeta");
 
 const questionCard = document.getElementById("questionCard");
 const questionBadge = document.getElementById("questionBadge");
-const wrongCountBadge = document.getElementById("wrongCountBadge");
+const phaseBadge = document.getElementById("phaseBadge");
 const equationDisplay = document.getElementById("equationDisplay");
 const feedbackBanner = document.getElementById("feedbackBanner");
 const feedbackTitle = document.getElementById("feedbackTitle");
 const feedbackSub = document.getElementById("feedbackSub");
 
 const summaryCard = document.getElementById("summaryCard");
-const sumScore = document.getElementById("sumScore");
-const sumCorrect = document.getElementById("sumCorrect");
-const sumWrong = document.getElementById("sumWrong");
-const sumTime = document.getElementById("sumTime");
+const summaryWinnerTitle = document.getElementById("summaryWinnerTitle");
+const sumRedScore = document.getElementById("sumRedScore");
+const sumRedWins = document.getElementById("sumRedWins");
+const sumBlackScore = document.getElementById("sumBlackScore");
+const sumBlackWins = document.getElementById("sumBlackWins");
+const sumTimeText = document.getElementById("sumTimeText");
 const playAgainBtn = document.getElementById("playAgainBtn");
 
-const tracker = new HandTracker();
+const detector = new CardDetector();
 const sound = new SoundEffects();
 const game = new MathGame({
-  onCorrect: () => sound.playCorrect(),
-  onWrong: () => sound.playWrong(),
-  onRoundComplete: (snapshot) => {
+  onTeamConfirmed: () => sound.playTeamConfirmed(),
+  onRoundWin: () => sound.playCorrect(),
+  onGameComplete: (snapshot) => {
     sound.playRoundComplete();
     showSummary(snapshot);
   },
 });
 
-let showSkeleton = true;
+let showOverlay = true;
 let soundEnabled = true;
 let cameraReady = false;
 let isInitializing = false;
-let latestFingerCount = 0;
 let latestDetection = null;
 let rafId = null;
 
@@ -75,16 +84,21 @@ function formatDuration(ms) {
   return `${mins}:${secs}`;
 }
 
+function formatCardRank(card) {
+  if (!card) return "—";
+  return card.value === 1 ? "A (1)" : String(card.value);
+}
+
 function setAiStatus(type, text) {
   aiStatusBadge.className = `status-badge status-${type}`;
   aiStatusBadge.textContent = text;
 }
 
 function updateToggleButtons() {
-  toggleSkeletonBtn.classList.toggle("active", showSkeleton);
-  toggleSkeletonBtn.setAttribute("aria-pressed", String(showSkeleton));
-  toggleSkeletonBtn.querySelector("span:last-child").textContent =
-    `Khung xương: ${showSkeleton ? "Bật" : "Tắt"}`;
+  toggleOverlayBtn.classList.toggle("active", showOverlay);
+  toggleOverlayBtn.setAttribute("aria-pressed", String(showOverlay));
+  toggleOverlayBtn.querySelector("span:last-child").textContent =
+    `Khung nhận diện: ${showOverlay ? "Bật" : "Tắt"}`;
 
   toggleSoundBtn.classList.toggle("active", soundEnabled);
   toggleSoundBtn.setAttribute("aria-pressed", String(soundEnabled));
@@ -95,11 +109,21 @@ function updateToggleButtons() {
 function showSummary(snapshot) {
   questionCard.hidden = true;
   summaryCard.hidden = false;
-  sumScore.textContent = String(snapshot.score);
-  sumCorrect.textContent = `${snapshot.correctCount} / ${snapshot.totalQuestions}`;
-  sumWrong.textContent = String(snapshot.wrongCount);
-  sumTime.textContent = formatDuration(snapshot.elapsedMs);
   skipBtn.disabled = true;
+
+  if (snapshot.redScore > snapshot.blackScore) {
+    summaryWinnerTitle.textContent = "Đội Đỏ (♥♦) Giành Chiến Thắng! 🏆";
+  } else if (snapshot.blackScore > snapshot.redScore) {
+    summaryWinnerTitle.textContent = "Đội Đen (♠♣) Giành Chiến Thắng! 🏆";
+  } else {
+    summaryWinnerTitle.textContent = "Hai Đội Hòa Nhau! 🤝";
+  }
+
+  sumRedScore.textContent = `${snapshot.redScore} điểm`;
+  sumRedWins.textContent = `${snapshot.redWins} câu thắng`;
+  sumBlackScore.textContent = `${snapshot.blackScore} điểm`;
+  sumBlackWins.textContent = `${snapshot.blackWins} câu thắng`;
+  sumTimeText.textContent = `Tổng thời gian thi đấu: ${formatDuration(snapshot.elapsedMs)}`;
 }
 
 function hideSummary() {
@@ -107,17 +131,17 @@ function hideSummary() {
   questionCard.hidden = false;
 }
 
-async function ensureCameraAndModel() {
+async function ensureCameraAndOpenCv() {
   if (cameraReady) return true;
   if (isInitializing) return false;
 
   isInitializing = true;
-  setAiStatus("loading", "Đang tải AI & mở camera...");
+  setAiStatus("loading", "Đang mở camera & nạp OpenCV...");
   mainStartBtn.disabled = true;
   startOverlayBtn.disabled = true;
   placeholderTitle.textContent = "Đang khởi động AI Camera...";
   placeholderDesc.textContent =
-    "Vui lòng cho phép truy cập webcam và đợi vài giây để tải mô hình nhận diện bàn tay.";
+    "Vui lòng cấp quyền webcam và đợi giây lát để nạp bộ nhận diện lá bài Tây.";
 
   try {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -147,7 +171,7 @@ async function ensureCameraAndModel() {
     canvasEl.height = vh;
     cameraStage.style.aspectRatio = `${vw} / ${vh}`;
 
-    await tracker.init();
+    await detector.init();
 
     cameraReady = true;
     cameraPlaceholder.hidden = true;
@@ -156,11 +180,11 @@ async function ensureCameraAndModel() {
     return true;
   } catch (err) {
     console.error(err);
-    setAiStatus("error", "Lỗi mở camera / AI");
+    setAiStatus("error", "Lỗi camera / OpenCV");
     placeholderTitle.textContent = "Không thể bật AI Camera";
     placeholderDesc.textContent =
       err?.message ||
-      "Hãy kiểm tra quyền truy cập webcam trên trình duyệt rồi thử lại.";
+      "Hãy kiểm tra quyền webcam và kết nối mạng rồi thử lại.";
     startOverlayBtn.textContent = "Thử lại";
     return false;
   } finally {
@@ -170,16 +194,15 @@ async function ensureCameraAndModel() {
   }
 }
 
-async function startOrRestartGame() {
+async function startNewMatch({ skipSetup = false } = {}) {
   sound.unlock();
-  const ready = await ensureCameraAndModel();
+  const ready = await ensureCameraAndOpenCv();
   if (!ready) return;
 
   hideSummary();
-  tracker.resetSmoothing();
-  game.start(performance.now(), latestFingerCount);
-  mainStartBtn.textContent = "Chơi lại từ đầu";
-  skipBtn.disabled = false;
+  detector.resetHistory();
+  game.start(performance.now(), { skipSetup });
+  mainStartBtn.textContent = "Phân đội & Đấu lại";
   renderUI(game.getSnapshot(), latestDetection);
 }
 
@@ -188,14 +211,15 @@ function startLoop() {
 
   const tick = (nowMs) => {
     if (cameraReady) {
-      const detection = tracker.detect(videoEl, nowMs);
+      const detection = detector.detect(videoEl, nowMs);
       if (detection) {
         latestDetection = detection;
-        latestFingerCount = detection.totalFingers;
-        tracker.drawSkeleton(ctx, detection, showSkeleton);
+        detector.drawOverlay(ctx, detection, showOverlay);
       }
 
-      game.update(latestFingerCount, nowMs);
+      const redCard = latestDetection?.redCard || null;
+      const blackCard = latestDetection?.blackCard || null;
+      game.update(redCard, blackCard, nowMs);
       renderUI(game.getSnapshot(), latestDetection);
     }
 
@@ -206,117 +230,148 @@ function startLoop() {
 }
 
 function renderUI(snapshot, detection) {
-  // HUD nhận diện bàn tay
-  if (!cameraReady || !detection) {
-    detectedFingersValue.textContent = "—";
-    handsDetailText.textContent = "0 bàn tay";
-  } else {
-    detectedFingersValue.textContent = String(detection.totalFingers);
-    const handCount = detection.hands.length;
-    if (handCount === 0) {
-      handsDetailText.textContent = "Không thấy tay";
-    } else if (handCount === 1) {
-      handsDetailText.textContent = `1 tay (${detection.perHandCounts[0]} ngón)`;
-    } else {
-      handsDetailText.textContent = `2 tay (${detection.perHandCounts.join(" + ")})`;
-    }
-  }
+  // HUD camera
+  hudRedCard.textContent = formatCardRank(detection?.redCard);
+  hudBlackCard.textContent = formatCardRank(detection?.blackCard);
 
-  // Chỉ số game
+  // Bảng điểm 2 đội
+  redScoreValue.textContent = String(snapshot.redScore);
+  redWinsMeta.textContent = `${snapshot.redWins} câu thắng`;
+  blackScoreValue.textContent = String(snapshot.blackScore);
+  blackWinsMeta.textContent = `${snapshot.blackWins} câu thắng`;
+
+  teamRedCard.classList.toggle("ready-glow", snapshot.redConfirmed);
+  teamBlackCard.classList.toggle("ready-glow", snapshot.blackConfirmed);
+
+  teamRedStatus.textContent = snapshot.redConfirmed ? "Đã sẵn sàng ✓" : "Chờ lá Đỏ";
+  teamRedStatus.className = `team-status ${snapshot.redConfirmed ? "confirmed" : ""}`;
+  teamBlackStatus.textContent = snapshot.blackConfirmed ? "Đã sẵn sàng ✓" : "Chờ lá Đen";
+  teamBlackStatus.className = `team-status ${snapshot.blackConfirmed ? "confirmed" : ""}`;
+
+  // Tiến độ & đồng hồ
   if (snapshot.mode === "turn") {
-    const shownProgress =
-      snapshot.state === GAME_STATES.IDLE
-        ? 0
-        : Math.min(snapshot.correctCount, TURN_TOTAL_QUESTIONS);
-    progressStat.textContent = `${shownProgress} / ${snapshot.totalQuestions}`;
-    fourthStatLabel.textContent = "Thời gian";
-    fourthStatValue.textContent = formatDuration(snapshot.elapsedMs);
+    progressBadge.textContent = `${Math.min(snapshot.answeredCount, TURN_TOTAL_QUESTIONS)} / ${snapshot.totalQuestions}`;
   } else {
-    progressStat.textContent = `${snapshot.correctCount} câu`;
-    fourthStatLabel.textContent = "Đã làm";
-    fourthStatValue.textContent = `#${snapshot.questionIndex || 0}`;
+    progressBadge.textContent = `${snapshot.answeredCount} câu`;
   }
+  timerBadge.textContent = formatDuration(snapshot.elapsedMs);
 
-  scoreStat.textContent = String(snapshot.score);
-  streakStat.textContent = String(snapshot.streak);
-  wrongCountBadge.textContent = `Sai: ${snapshot.wrongCount}`;
+  // Nút Đổi câu chỉ bật khi đang thi đấu
+  skipBtn.disabled =
+    snapshot.state !== GAME_STATES.PLAYING &&
+    snapshot.state !== GAME_STATES.WAIT_LOWER;
 
-  // Phép tính
-  if (snapshot.currentQuestion) {
-    equationDisplay.textContent = snapshot.currentQuestion.text;
-    questionBadge.textContent =
-      snapshot.mode === "turn"
-        ? `Câu ${Math.min(snapshot.questionIndex, snapshot.totalQuestions)} / ${snapshot.totalQuestions}`
-        : `Câu #${snapshot.questionIndex}`;
-  } else {
-    equationDisplay.textContent = "? + ? = ?";
-    questionBadge.textContent = "Chờ bắt đầu";
-  }
+  // Thanh đua giữ bài đúng
+  const showRedRace =
+    snapshot.state === GAME_STATES.PLAYING && snapshot.redHoldProgress > 0;
+  const showBlackRace =
+    snapshot.state === GAME_STATES.PLAYING && snapshot.blackHoldProgress > 0;
 
-  // Thanh tiến trình giữ tay
-  if (snapshot.state === GAME_STATES.HOLDING && snapshot.holdingValue !== null) {
-    const pct = Math.round(snapshot.holdProgress * 100);
-    holdBarWrap.hidden = false;
-    holdBarLabel.textContent = `Đang giữ số ${snapshot.holdingValue}...`;
-    holdBarPercent.textContent = `${pct}%`;
-    holdBarFill.style.width = `${pct}%`;
-  } else {
-    holdBarWrap.hidden = true;
-    holdBarFill.style.width = "0%";
-  }
+  raceBars.hidden = !showRedRace && !showBlackRace;
+  redRaceRow.hidden = !showRedRace;
+  blackRaceRow.hidden = !showBlackRace;
+  redRaceFill.style.width = `${Math.round(snapshot.redHoldProgress * 100)}%`;
+  blackRaceFill.style.width = `${Math.round(snapshot.blackHoldProgress * 100)}%`;
 
-  // Banner phản hồi
+  // Hiển thị câu hỏi & banner trạng thái
   feedbackBanner.className = "feedback-banner";
+
   switch (snapshot.state) {
     case GAME_STATES.IDLE:
+      questionBadge.textContent = "Chờ bắt đầu";
+      phaseBadge.textContent = "Chuẩn bị";
+      equationDisplay.textContent = "ĐỘI ĐỎ vs ĐỘI ĐEN";
       feedbackBanner.classList.add("state-idle");
-      feedbackTitle.textContent = 'Nhấn "Bắt đầu chơi" để nhận phép tính';
-      feedbackSub.textContent = "Đáp án luôn nằm trong khoảng từ 1 đến 10.";
-      break;
-    case GAME_STATES.WAIT_LOWER:
-      feedbackBanner.classList.add("state-lower");
-      feedbackTitle.textContent = "Hãy hạ tay xuống (0 ngón) rồi giơ lại!";
+      feedbackTitle.textContent = 'Nhấn "Bắt đầu trận đấu" để phân đội';
       feedbackSub.textContent =
-        "Nắm tay về 0 ngón hoặc đưa tay ra khỏi khung hình để bắt đầu trả lời.";
+        "Mỗi người chơi giơ 1 lá bài Đỏ hoặc Đen trước camera để vào đội.";
       break;
-    case GAME_STATES.READY:
+
+    case GAME_STATES.TEAM_SETUP: {
+      questionBadge.textContent = "Bước 1: Phân đội";
+      phaseBadge.textContent = "Chọn màu bài";
+      equationDisplay.textContent = "GIƠ BÀI PHÂN ĐỘI";
+      feedbackBanner.classList.add("state-setup");
+
+      if (!snapshot.redConfirmed && !snapshot.blackConfirmed) {
+        feedbackTitle.textContent = "Cả 2 người hãy giơ lá bài Đỏ (♥♦) và Đen (♠♣)";
+        feedbackSub.textContent =
+          "Có thể giơ cùng lúc hoặc lần lượt từng lá trước camera (~0.6 giây).";
+      } else if (!snapshot.redConfirmed) {
+        feedbackTitle.textContent = "Đội Đen đã sẵn sàng! Chờ lá bài màu ĐỎ (♥♦)...";
+        feedbackSub.textContent = "Người chơi còn lại hãy giơ 1 lá bài Đỏ bất kỳ (A–9).";
+      } else {
+        feedbackTitle.textContent = "Đội Đỏ đã sẵn sàng! Chờ lá bài màu ĐEN (♠♣)...";
+        feedbackSub.textContent = "Người chơi còn lại hãy giơ 1 lá bài Đen bất kỳ (A–9).";
+      }
+      break;
+    }
+
+    case GAME_STATES.WAIT_LOWER:
+      questionBadge.textContent =
+        snapshot.mode === "turn"
+          ? `Câu ${Math.min(snapshot.questionIndex, snapshot.totalQuestions)} / ${snapshot.totalQuestions}`
+          : `Câu #${snapshot.questionIndex}`;
+      phaseBadge.textContent = "Chuẩn bị câu mới";
+      equationDisplay.textContent = "HẠ LÁ BÀI XUỐNG...";
+      feedbackBanner.classList.add("state-lower");
+      feedbackTitle.textContent = "Cả 2 đội hạ lá bài khỏi camera để bắt đầu công bằng!";
+      feedbackSub.textContent = "Ngay khi hạ hết bài, phép tính sẽ xuất hiện.";
+      break;
+
+    case GAME_STATES.PLAYING:
+      questionBadge.textContent =
+        snapshot.mode === "turn"
+          ? `Câu ${Math.min(snapshot.questionIndex, snapshot.totalQuestions)} / ${snapshot.totalQuestions}`
+          : `Câu #${snapshot.questionIndex}`;
+      phaseBadge.textContent = "Đang tranh điểm";
+      equationDisplay.textContent = snapshot.currentQuestion.text;
       feedbackBanner.classList.add("state-ready");
-      feedbackTitle.textContent = "Mời bạn giơ số ngón tay đáp án (1–10)";
-      feedbackSub.textContent = "Giữ ổn định 1.4 giây để hệ thống chốt đáp án.";
+      feedbackTitle.textContent = "Ai giơ lá bài đúng đáp án trước sẽ thắng câu này!";
+      feedbackSub.textContent =
+        "Giơ lá bài A (1) đến 9 theo đúng màu đội của bạn trước camera.";
       break;
-    case GAME_STATES.HOLDING:
-      feedbackBanner.classList.add("state-ready");
-      feedbackTitle.textContent = `Đang giữ đáp án: ${snapshot.holdingValue} ngón`;
-      feedbackSub.textContent = "Giữ nguyên thêm chút nữa để chốt...";
+
+    case GAME_STATES.FEEDBACK_WIN: {
+      const isRedWin = snapshot.roundWinner === "red";
+      questionBadge.textContent =
+        snapshot.mode === "turn"
+          ? `Câu ${Math.min(snapshot.questionIndex, snapshot.totalQuestions)} / ${snapshot.totalQuestions}`
+          : `Câu #${snapshot.questionIndex}`;
+      phaseBadge.textContent = "Chốt điểm!";
+      equationDisplay.textContent = snapshot.currentQuestion.text.replace(
+        "?",
+        String(snapshot.currentQuestion.answer)
+      );
+      feedbackBanner.classList.add(isRedWin ? "state-win-red" : "state-win-black");
+      feedbackTitle.textContent = isRedWin
+        ? "ĐỘI ĐỎ (♥♦) NHANH HƠN! +10 điểm"
+        : "ĐỘI ĐEN (♠♣) NHANH HƠN! +10 điểm";
+      feedbackSub.textContent = "Đội còn lại 0 điểm • Chuẩn bị sang câu hỏi mới...";
       break;
-    case GAME_STATES.FEEDBACK_CORRECT:
-      feedbackBanner.classList.add("state-correct");
-      feedbackTitle.textContent = `Chính xác! Đáp án là ${snapshot.currentQuestion.answer} (+10 điểm)`;
-      feedbackSub.textContent = "Chuẩn bị chuyển sang phép tính tiếp theo...";
-      break;
-    case GAME_STATES.FEEDBACK_WRONG:
-      feedbackBanner.classList.add("state-wrong");
-      feedbackTitle.textContent = `Chưa đúng! Bạn vừa giơ ${snapshot.lastLockedValue} ngón (−5 điểm)`;
-      feedbackSub.textContent = "Hãy hạ tay xuống rồi thử giơ lại nhé!";
-      break;
+    }
+
     case GAME_STATES.FINISHED:
-      feedbackBanner.classList.add("state-correct");
-      feedbackTitle.textContent = "Hoàn thành lượt chơi!";
-      feedbackSub.textContent = "Xem tổng kết kết quả ở bên dưới.";
+      questionBadge.textContent = "Kết thúc";
+      phaseBadge.textContent = "Tổng kết";
+      feedbackBanner.classList.add("state-ready");
+      feedbackTitle.textContent = "Trận đấu đã kết thúc!";
+      feedbackSub.textContent = "Xem bảng kết quả bên dưới.";
       break;
+
     default:
       break;
   }
 }
 
 // Event Listeners
-toggleSkeletonBtn.addEventListener("click", () => {
-  showSkeleton = !showSkeleton;
+toggleOverlayBtn.addEventListener("click", () => {
+  showOverlay = !showOverlay;
   updateToggleButtons();
-  if (!showSkeleton) {
+  if (!showOverlay) {
     ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
   } else if (latestDetection) {
-    tracker.drawSkeleton(ctx, latestDetection, true);
+    detector.drawOverlay(ctx, latestDetection, true);
   }
 });
 
@@ -330,15 +385,15 @@ toggleSoundBtn.addEventListener("click", () => {
 modeSelector.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-mode]");
   if (!btn) return;
-  const selected = btn.dataset.mode;
   for (const el of modeSelector.querySelectorAll(".seg-btn")) {
     el.classList.toggle("active", el === btn);
   }
-  game.setMode(selected);
+  game.setMode(btn.dataset.mode);
   if (cameraReady && game.state !== GAME_STATES.IDLE) {
     hideSummary();
-    game.start(performance.now(), latestFingerCount);
-    skipBtn.disabled = false;
+    game.start(performance.now(), {
+      skipSetup: game.redConfirmed && game.blackConfirmed,
+    });
   }
   renderUI(game.getSnapshot(), latestDetection);
 });
@@ -346,26 +401,26 @@ modeSelector.addEventListener("click", (e) => {
 opSelector.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-op]");
   if (!btn) return;
-  const selected = btn.dataset.op;
   for (const el of opSelector.querySelectorAll(".seg-btn")) {
     el.classList.toggle("active", el === btn);
   }
-  game.setOpMode(selected);
+  game.setOpMode(btn.dataset.op);
   if (cameraReady && game.state !== GAME_STATES.IDLE) {
     hideSummary();
-    game.start(performance.now(), latestFingerCount);
-    skipBtn.disabled = false;
+    game.start(performance.now(), {
+      skipSetup: game.redConfirmed && game.blackConfirmed,
+    });
   }
   renderUI(game.getSnapshot(), latestDetection);
 });
 
-mainStartBtn.addEventListener("click", startOrRestartGame);
-startOverlayBtn.addEventListener("click", startOrRestartGame);
-playAgainBtn.addEventListener("click", startOrRestartGame);
+mainStartBtn.addEventListener("click", () => startNewMatch({ skipSetup: false }));
+startOverlayBtn.addEventListener("click", () => startNewMatch({ skipSetup: false }));
+playAgainBtn.addEventListener("click", () => startNewMatch({ skipSetup: false }));
 
 skipBtn.addEventListener("click", () => {
   sound.unlock();
-  game.skipQuestion(latestFingerCount);
+  game.skipQuestion();
   renderUI(game.getSnapshot(), latestDetection);
 });
 
