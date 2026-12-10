@@ -78,7 +78,7 @@ let latestDetection = null;
 let lastDetectMs = 0;
 let rafId = null;
 
-// Nạp trước OpenCV.js cục bộ ngay khi mở trang để giảm thời gian chờ xuống tối thiểu.
+// Nạp trước OpenCV WASM trong Web Worker ngay khi mở trang để giảm thời gian chờ và không đơ giao diện.
 setAiStatus("loading", "Đang nạp bộ AI...");
 detector
   .init()
@@ -89,6 +89,9 @@ detector
   })
   .catch((err) => {
     console.warn("Lỗi nạp trước OpenCV:", err);
+    if (!cameraReady && !isInitializing) {
+      setAiStatus("error", "Lỗi nạp bộ AI");
+    }
   });
 
 function formatDuration(ms) {
@@ -230,13 +233,12 @@ function startLoop() {
 
   const tick = (nowMs) => {
     if (cameraReady) {
-      if (detector.isReady() && nowMs - lastDetectMs >= 45) {
+      if (detector.isReady() && !detector.isBusy() && nowMs - lastDetectMs >= 40) {
         lastDetectMs = nowMs;
-        const detection = detector.detect(videoEl, nowMs);
-        if (detection) {
+        detector.requestDetect(videoEl, nowMs, (detection) => {
           latestDetection = detection;
           detector.drawOverlay(ctx, detection, showOverlay);
-        }
+        });
       }
 
       const redCard = latestDetection?.redCard || null;
