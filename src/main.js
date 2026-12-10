@@ -75,7 +75,21 @@ let soundEnabled = true;
 let cameraReady = false;
 let isInitializing = false;
 let latestDetection = null;
+let lastDetectMs = 0;
 let rafId = null;
+
+// Nạp trước OpenCV.js cục bộ ngay khi mở trang để giảm thời gian chờ xuống tối thiểu.
+setAiStatus("loading", "Đang nạp bộ AI...");
+detector
+  .init()
+  .then(() => {
+    if (!cameraReady && !isInitializing) {
+      setAiStatus("idle", "AI sẵn sàng • Chưa bật camera");
+    }
+  })
+  .catch((err) => {
+    console.warn("Lỗi nạp trước OpenCV:", err);
+  });
 
 function formatDuration(ms) {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
@@ -171,12 +185,17 @@ async function ensureCameraAndOpenCv() {
     canvasEl.height = vh;
     cameraStage.style.aspectRatio = `${vw} / ${vh}`;
 
-    await detector.init();
-
+    // Hiển thị hình ảnh webcam ngay lập tức, không chặn màn hình chờ OpenCV.
     cameraReady = true;
     cameraPlaceholder.hidden = true;
-    setAiStatus("ready", "AI Camera sẵn sàng");
     startLoop();
+
+    if (!detector.isReady()) {
+      setAiStatus("loading", "Đang hoàn tất bộ AI...");
+      await detector.init();
+    }
+
+    setAiStatus("ready", "AI Camera sẵn sàng");
     return true;
   } catch (err) {
     console.error(err);
@@ -211,10 +230,13 @@ function startLoop() {
 
   const tick = (nowMs) => {
     if (cameraReady) {
-      const detection = detector.detect(videoEl, nowMs);
-      if (detection) {
-        latestDetection = detection;
-        detector.drawOverlay(ctx, detection, showOverlay);
+      if (detector.isReady() && nowMs - lastDetectMs >= 45) {
+        lastDetectMs = nowMs;
+        const detection = detector.detect(videoEl, nowMs);
+        if (detection) {
+          latestDetection = detection;
+          detector.drawOverlay(ctx, detection, showOverlay);
+        }
       }
 
       const redCard = latestDetection?.redCard || null;
